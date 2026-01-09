@@ -1,0 +1,62 @@
+name: Tembus Langit Absolute Sync
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+jobs:
+  distribute:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Master Code
+        uses: actions/checkout@v3
+        with:
+          fetch-depth: 0
+
+      - name: Force Push to Bots
+        env:
+          ALL_SECRETS: ${{ toJson(secrets) }}
+        run: |
+          git config --global user.email "bot@tembuslangit.com"
+          git config --global user.name "Tembus Langit Admin"
+
+          # CARA PALING AMAN: Mengambil nama folder saat ini
+          # Lalu hapus semua karakter non-alfanumerik di ujungnya (Mencegah \r atau \n)
+          REPO_NAME=$(basename `pwd` | tr -d '\r' | tr -d '\n' | xargs)
+
+          echo "$ALL_SECRETS" | jq -r 'to_entries[] | select(.key | startswith("TOKEN_BOT_")) | "\(.key) \(.value)"' | while read -r KEY VALUE; do
+            # Bersihkan Token dari karakter HP (Jika ada)
+            CLEAN_TOKEN=$(echo "$VALUE" | tr -d '\r' | tr -d '\n' | xargs)
+            INDEX=$(echo $KEY | grep -o '[0-9]\+')
+            BOT_USER="bot${INDEX}"
+            
+            echo "🚀 TARGET: $BOT_USER | REPO: $REPO_NAME"
+
+            # 1. Pastikan Repo Ada di Akun Bot
+            curl -s -X POST -H "Authorization: token $CLEAN_TOKEN" \
+              -d "{\"name\":\"$REPO_NAME\", \"private\":false}" https://api.github.com/user/repos
+
+            echo "Jeda sinkronisasi..."
+            sleep 15
+
+            # 2. KONSTRUKSI URL DENGAN VARIABLE BERSIH
+            TARGET_URL="https://${CLEAN_TOKEN}@github.com/${BOT_USER}/${REPO_NAME}.git"
+            
+            # Hapus remote lama jika ada
+            git remote remove target_bot 2>/dev/null || true
+            
+            # Tambahkan remote baru
+            git remote add target_bot "$TARGET_URL"
+            
+            echo "Pushing ke: $BOT_USER/$REPO_NAME"
+            
+            # 3. Eksekusi Push (Mencoba Main, jika gagal coba Head)
+            git push target_bot main:main --force || git push target_bot HEAD:main --force
+
+            # 4. Trigger Action Bot
+            curl -s -X POST -H "Authorization: token $CLEAN_TOKEN" \
+              -H "Accept: application/vnd.github.v3+json" \
+              https://api.github.com/repos/${BOT_USER}/${REPO_NAME}/actions/workflows/run-bot.yml/dispatches \
+              -d "{\"ref\":\"main\"}"
+          done
